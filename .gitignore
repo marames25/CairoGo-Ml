@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Raw assignment data packs & archives (NEVER commit raw data!)
+data/*
+!data/.gitkeep
+CairoGo_pack_v*/
+CairoGo_common/
+F_v*/
+*.zip
+*.tar.gz
+
+# Scratch / OS / IDE
+scratch/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
