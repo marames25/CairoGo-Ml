@@ -15,8 +15,18 @@
     "day_estimate": "2026-08-31"
   },
   "leakage": {
-    "columns_removed": [],
-    "single_feature_auc": {}
+    "columns_removed": [
+      "actual_trip_time_min",
+      "cancel_reason",
+      "driver_arrival_min",
+      "support_ticket_flag"
+    ],
+    "single_feature_auc": {
+      "actual_trip_time_min": 1.0,
+      "cancel_reason": 1.0,
+      "driver_arrival_min": 1.0,
+      "support_ticket_flag": 0.628612
+    }
   },
   "mnar": {
     "weather_missing_share": null,

@@ -9,9 +9,16 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 SHIFT_CANDIDATE_FIELDS = ("distance_km", "est_fare")
+TARGET_COLUMN = "request_failed"
 
 
 def _load_zone_reference(pack_path: Path) -> tuple[set[str], dict[str, str]]:
@@ -195,6 +202,175 @@ def audit_unit_shift(pack_dir: str | Path) -> dict[str, str]:
     }
 
 
+def _load_trips_recorded_at(pack_path: Path) -> dict[str, str]:
+    """Parse column -> recorded_at phase for trips from data_dictionary.md."""
+    roles: dict[str, str] = {}
+    dd_path = pack_path / "data_dictionary.md"
+    if not dd_path.exists():
+        return roles
+    for raw_line in dd_path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|"):
+            continue
+        parts = [p.strip() for p in line.strip("|").split("|")]
+        if len(parts) == 3 and parts[1] == "trips":
+            roles[parts[0]] = parts[2]
+    return roles
+
+
+def _fit_single_feature_auc(
+    s_train: pd.Series,
+    y_train: np.ndarray,
+    s_val: pd.Series,
+    y_val: np.ndarray,
+) -> float:
+    """Fit a single-column LogisticRegression preserving missingness and return validation AUC."""
+    x_train = s_train.to_frame()
+    x_val = s_val.to_frame()
+    if pd.api.types.is_numeric_dtype(s_train):
+        pipe = Pipeline(
+            [
+                ("imp", SimpleImputer(strategy="median", add_indicator=True)),
+                ("scale", StandardScaler()),
+                ("clf", LogisticRegression(max_iter=500)),
+            ]
+        )
+    else:
+        pipe = Pipeline(
+            [
+                ("imp", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+                ("ohe", OneHotEncoder(handle_unknown="ignore")),
+                ("clf", LogisticRegression(max_iter=500)),
+            ]
+        )
+    pipe.fit(x_train, y_train)
+    probs = pipe.predict_proba(x_val)[:, 1]
+    return float(roc_auc_score(y_val, probs))
+
+
+def _eval_logistic_auc(
+    train_df: pd.DataFrame,
+    y_train: np.ndarray,
+    val_df: pd.DataFrame,
+    y_val: np.ndarray,
+    feature_cols: list[str],
+) -> float:
+    """Evaluate a chronological LogisticRegression baseline on the specified columns."""
+    num_cols = [c for c in feature_cols if pd.api.types.is_numeric_dtype(train_df[c])]
+    cat_cols = [c for c in feature_cols if not pd.api.types.is_numeric_dtype(train_df[c])]
+    pre = ColumnTransformer(
+        transformers=[
+            (
+                "num",
+                Pipeline([("imp", SimpleImputer(strategy="median", add_indicator=True)), ("scale", StandardScaler())]),
+                num_cols,
+            ),
+            (
+                "cat",
+                Pipeline(
+                    [
+                        ("imp", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+                        ("ohe", OneHotEncoder(handle_unknown="ignore")),
+                    ]
+                ),
+                cat_cols,
+            ),
+        ]
+    )
+    pipe = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=500))])
+    pipe.fit(train_df[feature_cols], y_train)
+    return float(roc_auc_score(y_val, pipe.predict_proba(val_df[feature_cols])[:, 1]))
+
+
+def analyze_leakage(pack_dir: str | Path) -> dict[str, Any]:
+    """Identify post-request leakage columns and quantify single-feature and model AUC impact."""
+    pack_path = Path(pack_dir)
+    trips = pd.read_csv(pack_path / "trips.csv")
+    holdout_cols = list(pd.read_csv(pack_path / "holdout_inputs.csv", nrows=0).columns)
+    holdout_set = set(holdout_cols)
+    recorded_at = _load_trips_recorded_at(pack_path)
+
+    # Remove every column absent from holdout_inputs.csv (excluding target) and none available at request time.
+    columns_removed = sorted(c for c in trips.columns if c not in holdout_set and c != TARGET_COLUMN)
+    if recorded_at:
+        bad_request_cols = [c for c in columns_removed if recorded_at.get(c, "").startswith("at_request")]
+        if bad_request_cols:
+            raise ValueError(f"Request-time columns must not be flagged as leakage: {bad_request_cols}")
+        missing_post_cols = [
+            col
+            for col, phase in recorded_at.items()
+            if col in trips.columns and col != TARGET_COLUMN and not phase.startswith("at_request") and col not in columns_removed
+        ]
+        if missing_post_cols:
+            raise ValueError(f"Post-request columns missing from columns_removed: {missing_post_cols}")
+
+    trips = trips.copy()
+    trips["ts"] = pd.to_datetime(trips["request_ts"], format="mixed")
+    trips = trips.sort_values("ts").reset_index(drop=True)
+    split = int(len(trips) * 0.8)
+    train_df = trips.iloc[:split]
+    val_df = trips.iloc[split:]
+    y_train = train_df[TARGET_COLUMN].to_numpy(dtype=int)
+    y_val = val_df[TARGET_COLUMN].to_numpy(dtype=int)
+
+    single_feature_auc: dict[str, float] = {}
+    rows: list[dict[str, Any]] = []
+    y_all = trips[TARGET_COLUMN].to_numpy(dtype=int)
+    for col in columns_removed:
+        auc = round(_fit_single_feature_auc(train_df[col], y_train, val_df[col], y_val), 6)
+        single_feature_auc[col] = auc
+        is_na = trips[col].isna()
+        rows.append(
+            {
+                "column": col,
+                "recorded_at": recorded_at.get(col, "post_request"),
+                "missing_share": round(float(is_na.mean()), 6),
+                "fail_rate_when_missing": round(float(y_all[is_na].mean()), 6) if is_na.any() else None,
+                "fail_rate_when_present": round(float(y_all[~is_na].mean()), 6) if (~is_na).any() else None,
+                "single_feature_auc": auc,
+            }
+        )
+
+    request_time_numeric_cols = ["distance_km", "surge_multiplier", "est_fare", "eta_estimate_min"]
+    request_time_numeric_auc = {
+        col: round(_fit_single_feature_auc(train_df[col], y_train, val_df[col], y_val), 6)
+        for col in request_time_numeric_cols
+        if col in trips.columns
+    }
+
+    # Compare a clean request-time baseline (no IDs/raw timestamps) with and without leakage columns.
+    clean_request_features = [
+        c
+        for c in holdout_cols
+        if c not in {"trip_id", "customer_id", "driver_id", "request_ts"}
+    ]
+    auc_without_leakage = round(_eval_logistic_auc(train_df, y_train, val_df, y_val, clean_request_features), 6)
+    auc_with_leakage = round(
+        _eval_logistic_auc(train_df, y_train, val_df, y_val, clean_request_features + columns_removed),
+        6,
+    )
+
+    return {
+        "columns_removed": columns_removed,
+        "single_feature_auc": single_feature_auc,
+        "request_time_columns": holdout_cols,
+        "summary_table": pd.DataFrame(rows),
+        "request_time_numeric_auc": request_time_numeric_auc,
+        "auc_without_leakage": auc_without_leakage,
+        "auc_with_leakage": auc_with_leakage,
+        "split_sizes": {"train": len(train_df), "val": len(val_df)},
+    }
+
+
+def audit_leakage(pack_dir: str | Path) -> dict[str, Any]:
+    """Return schema-exact Task 1.3 leakage audit findings."""
+    analysis = analyze_leakage(pack_dir)
+    return {
+        "columns_removed": analysis["columns_removed"],
+        "single_feature_auc": analysis["single_feature_auc"],
+    }
+
+
 def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
     """Run Task 1 (join, shift, leakage, confounding) and Task 2 (mnar).
 
@@ -214,8 +390,9 @@ def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
         }
     """
     pack_path = Path(pack_dir)
-    # TODO(Person 1): add leakage (Task 1.3), confounding (Task 1.4), and mnar (Task 2).
+    # TODO(Person 1): add confounding (Task 1.4) and mnar (Task 2).
     return {
         "join": audit_zone_join(pack_path),
         "shift": audit_unit_shift(pack_path),
+        "leakage": audit_leakage(pack_path),
     }
