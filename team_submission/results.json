@@ -1,6 +1,6 @@
 {
-  "team_id": "<leader 8-digit ID, string>",
-  "version": null,
+  "team_id": "20231156",
+  "version": 6,
   "self_reported_holdout_recall": null,
   "join": {
     "unmatched_before": null,
