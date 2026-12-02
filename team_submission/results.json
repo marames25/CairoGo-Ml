@@ -11,8 +11,8 @@
     "fix": "Map legacy_name to zone_name from zones.csv (Dokki -> Dokki District, Nasr City -> Nasr City District) after whitespace strip."
   },
   "shift": {
-    "field": "est_fare or distance_km",
-    "day_estimate": "YYYY-MM-DD"
+    "field": "distance_km",
+    "day_estimate": "2026-08-31"
   },
   "leakage": {
     "columns_removed": [],
