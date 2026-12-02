@@ -3,9 +3,12 @@
   "version": 6,
   "self_reported_holdout_recall": null,
   "join": {
-    "unmatched_before": null,
-    "unmatched_zones": [],
-    "fix": ""
+    "unmatched_before": 0.123321,
+    "unmatched_zones": [
+      "Dokki",
+      "Nasr City"
+    ],
+    "fix": "Map legacy_name to zone_name from zones.csv (Dokki -> Dokki District, Nasr City -> Nasr City District) after whitespace strip."
   },
   "shift": {
     "field": "est_fare or distance_km",
