@@ -36,9 +36,9 @@
     "interpretation": "informative or random"
   },
   "confounding": {
-    "global_slope": null,
-    "within_slope": null,
-    "confounder": ""
+    "global_slope": -0.205765,
+    "within_slope": 0.487813,
+    "confounder": "zone_type"
   },
   "validation": {
     "logistic": {

@@ -371,6 +371,122 @@ def audit_leakage(pack_dir: str | Path) -> dict[str, Any]:
     }
 
 
+def _ols_line(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Return OLS (slope, intercept) for 1D arrays x and y."""
+    x_mean = float(x.mean())
+    y_mean = float(y.mean())
+    dx = x - x_mean
+    denom = float((dx * dx).sum())
+    slope = float((dx * (y - y_mean)).sum() / denom) if denom > 0 else 0.0
+    intercept = y_mean - slope * x_mean
+    return slope, intercept
+
+
+def analyze_confounding(pack_dir: str | Path) -> dict[str, Any]:
+    """Quantify Simpson's paradox confounding of distance_km -> actual_trip_time_min by zone_type."""
+    pack_path = Path(pack_dir)
+    _, legacy_map = _load_zone_reference(pack_path)
+    zones = pd.read_csv(pack_path / "zones.csv", usecols=["zone_name", "zone_type"])
+    zones["zone_name"] = zones["zone_name"].astype("string").str.strip()
+    zones["zone_type"] = zones["zone_type"].astype("string").str.strip()
+
+    trips = pd.read_csv(
+        pack_path / "trips.csv",
+        usecols=["pickup_zone", "distance_km", "actual_trip_time_min"],
+    )
+    completed = trips.dropna(subset=["distance_km", "actual_trip_time_min"]).copy()
+    completed["pickup_zone_clean"] = (
+        completed["pickup_zone"].astype("string").str.strip().replace(legacy_map)
+    )
+    completed = completed.merge(
+        zones, left_on="pickup_zone_clean", right_on="zone_name", how="left"
+    )
+    if completed["zone_type"].isna().any():
+        missing_n = int(completed["zone_type"].isna().sum())
+        raise ValueError(f"Unmatched pickup_zone rows remain after repair: {missing_n}")
+
+    x = completed["distance_km"].to_numpy(dtype=float)
+    y = completed["actual_trip_time_min"].to_numpy(dtype=float)
+    global_slope, global_intercept = _ols_line(x, y)
+
+    dx_zt = completed["distance_km"] - completed.groupby("zone_type")["distance_km"].transform("mean")
+    dy_zt = (
+        completed["actual_trip_time_min"]
+        - completed.groupby("zone_type")["actual_trip_time_min"].transform("mean")
+    )
+    within_slope = float((dx_zt * dy_zt).sum() / (dx_zt ** 2).sum())
+
+    dx_pz = completed["distance_km"] - completed.groupby("pickup_zone_clean")["distance_km"].transform("mean")
+    dy_pz = (
+        completed["actual_trip_time_min"]
+        - completed.groupby("pickup_zone_clean")["actual_trip_time_min"].transform("mean")
+    )
+    within_pickup_zone_slope = float((dx_pz * dy_pz).sum() / (dx_pz ** 2).sum())
+
+    group_rows: list[dict[str, Any]] = []
+    for zone_type, grp in completed.groupby("zone_type", sort=True):
+        gx = grp["distance_km"].to_numpy(dtype=float)
+        gy = grp["actual_trip_time_min"].to_numpy(dtype=float)
+        slope, intercept = _ols_line(gx, gy)
+        group_rows.append(
+            {
+                "zone_type": str(zone_type),
+                "n_trips": int(len(grp)),
+                "mean_distance_km": round(float(gx.mean()), 4),
+                "mean_actual_trip_time_min": round(float(gy.mean()), 4),
+                "slope": round(slope, 6),
+                "intercept": round(intercept, 4),
+                "x_min": round(float(gx.min()), 4),
+                "x_max": round(float(gx.max()), 4),
+            }
+        )
+    summary_table = pd.DataFrame(group_rows).sort_values("mean_distance_km").reset_index(drop=True)
+    weighted_mean_slope = float(
+        np.average(summary_table["slope"], weights=summary_table["n_trips"])
+    )
+
+    zone_slopes = [
+        _ols_line(
+            grp["distance_km"].to_numpy(dtype=float),
+            grp["actual_trip_time_min"].to_numpy(dtype=float),
+        )[0]
+        for _, grp in completed.groupby("pickup_zone_clean")
+    ]
+
+    sample_df = (
+        completed.groupby("zone_type", group_keys=False)
+        .apply(lambda g: g.sample(n=min(len(g), 150), random_state=42), include_groups=False)
+    )
+    # Re-attach zone_type onto sample_df via index lookup since include_groups=False drops grouping key.
+    sample_df["zone_type"] = completed.loc[sample_df.index, "zone_type"].astype(str)
+    sample_df = sample_df[["zone_type", "distance_km", "actual_trip_time_min"]].reset_index(drop=True)
+
+    return {
+        "global_slope": round(global_slope, 6),
+        "global_intercept": round(global_intercept, 4),
+        "within_slope": round(within_slope, 6),
+        "weighted_mean_slope": round(weighted_mean_slope, 6),
+        "within_pickup_zone_slope": round(within_pickup_zone_slope, 6),
+        "confounder": "zone_type",
+        "n_completed_trips": int(len(completed)),
+        "all_pickup_zones_positive": all(s > 0 for s in zone_slopes),
+        "n_pickup_zones": len(zone_slopes),
+        "summary_table": summary_table,
+        "sample_df": sample_df,
+        "x_range": (float(x.min()), float(x.max())),
+    }
+
+
+def audit_confounding(pack_dir: str | Path) -> dict[str, Any]:
+    """Return schema-exact Task 1.4 confounding audit findings."""
+    analysis = analyze_confounding(pack_dir)
+    return {
+        "global_slope": analysis["global_slope"],
+        "within_slope": analysis["within_slope"],
+        "confounder": analysis["confounder"],
+    }
+
+
 def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
     """Run Task 1 (join, shift, leakage, confounding) and Task 2 (mnar).
 
@@ -390,9 +506,10 @@ def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
         }
     """
     pack_path = Path(pack_dir)
-    # TODO(Person 1): add confounding (Task 1.4) and mnar (Task 2).
+    # TODO(Person 1): add mnar (Task 2).
     return {
         "join": audit_zone_join(pack_path),
         "shift": audit_unit_shift(pack_path),
         "leakage": audit_leakage(pack_path),
+        "confounding": audit_confounding(pack_path),
     }
