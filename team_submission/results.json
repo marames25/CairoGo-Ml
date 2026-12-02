@@ -29,11 +29,11 @@
     }
   },
   "mnar": {
-    "weather_missing_share": null,
-    "weather_missing_fail_diff": null,
-    "rating_missing_share": null,
-    "rating_missing_fail_diff": null,
-    "interpretation": "informative or random"
+    "weather_missing_share": 0.065463,
+    "weather_missing_fail_diff": 0.03726,
+    "rating_missing_share": 0.111984,
+    "rating_missing_fail_diff": 0.03598,
+    "interpretation": "informative"
   },
   "confounding": {
     "global_slope": -0.205765,

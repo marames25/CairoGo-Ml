@@ -9,10 +9,11 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2_contingency
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import brier_score_loss, roc_auc_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -487,6 +488,191 @@ def audit_confounding(pack_dir: str | Path) -> dict[str, Any]:
     }
 
 
+def _eval_missingness_strategy(
+    train_df: pd.DataFrame,
+    y_train: np.ndarray,
+    val_df: pd.DataFrame,
+    y_val: np.ndarray,
+    num_cols: list[str],
+    cat_cols: list[str],
+    preserve_missingness: bool,
+) -> dict[str, float]:
+    """Fit imputation/encoding/scaling strictly on train_df and evaluate on val_df."""
+    num_pipe = Pipeline(
+        [
+            ("imp", SimpleImputer(strategy="median", add_indicator=preserve_missingness)),
+            ("scale", StandardScaler()),
+        ]
+    )
+    if preserve_missingness:
+        cat_pipe = Pipeline(
+            [
+                ("imp", SimpleImputer(strategy="constant", fill_value="__MISSING__")),
+                ("ohe", OneHotEncoder(handle_unknown="ignore")),
+            ]
+        )
+    else:
+        cat_pipe = Pipeline(
+            [
+                ("imp", SimpleImputer(strategy="most_frequent")),
+                ("ohe", OneHotEncoder(handle_unknown="ignore")),
+            ]
+        )
+    pre = ColumnTransformer([("num", num_pipe, num_cols), ("cat", cat_pipe, cat_cols)])
+    clf = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=500))])
+    feature_cols = num_cols + cat_cols
+    clf.fit(train_df[feature_cols], y_train)
+    probs = clf.predict_proba(val_df[feature_cols])[:, 1]
+    k15 = max(1, int(0.15 * len(y_val)))
+    top_idx = np.argsort(-probs)[:k15]
+    recall_at_15 = float(y_val[top_idx].sum() / y_val.sum()) if y_val.sum() > 0 else 0.0
+    return {
+        "auc": round(float(roc_auc_score(y_val, probs)), 6),
+        "brier": round(float(brier_score_loss(y_val, probs)), 6),
+        "recall_at_15": round(recall_at_15, 6),
+    }
+
+
+def analyze_mnar(pack_dir: str | Path, include_ablation: bool = True) -> dict[str, Any]:
+    """Audit request-time missingness (weather and joined driver rating_avg) on trips.csv."""
+    pack_path = Path(pack_dir)
+    trips = pd.read_csv(pack_path / "trips.csv")
+    drivers = pd.read_csv(pack_path / "drivers.csv")
+
+    n_trips_before = int(len(trips))
+    merged = trips.merge(
+        drivers[["driver_id", "vehicle_type", "experience_months", "rating_avg"]],
+        on="driver_id",
+        how="left",
+        validate="many_to_one",
+    )
+    n_trips_after = int(len(merged))
+    if n_trips_after != n_trips_before:
+        raise ValueError(
+            f"drivers.csv join altered trip row count: before={n_trips_before}, after={n_trips_after}"
+        )
+    unmatched_drivers = int(merged["experience_months"].isna().sum())
+    if unmatched_drivers:
+        raise ValueError(f"Found {unmatched_drivers} trips with unmatched driver_id.")
+
+    y = merged[TARGET_COLUMN].to_numpy(dtype=int)
+    rows: list[dict[str, Any]] = []
+    plot_rows: list[dict[str, Any]] = []
+    metrics: dict[str, dict[str, Any]] = {}
+
+    for col in ("weather", "rating_avg"):
+        is_miss = merged[col].isna().to_numpy()
+        n_missing = int(is_miss.sum())
+        n_present = int((~is_miss).sum())
+        miss_share = float(is_miss.mean())
+        fail_miss = float(y[is_miss].mean())
+        fail_pres = float(y[~is_miss].mean())
+        fail_diff = fail_miss - fail_pres
+        chi2, p_val, _, _ = chi2_contingency(pd.crosstab(is_miss, y))
+
+        metrics[col] = {
+            "missing_share": round(miss_share, 6),
+            "fail_when_missing": round(fail_miss, 6),
+            "fail_when_present": round(fail_pres, 6),
+            "fail_diff": round(fail_diff, 6),
+            "n_missing": n_missing,
+            "n_present": n_present,
+            "chi2": round(float(chi2), 4),
+            "p_value": float(p_val),
+        }
+        rows.append(
+            {
+                "feature": col,
+                "n_missing_trips": n_missing,
+                "missing_share": round(miss_share, 6),
+                "fail_rate_missing": round(fail_miss, 6),
+                "fail_rate_present": round(fail_pres, 6),
+                "fail_diff_missing_minus_present": round(fail_diff, 6),
+                "chi2": round(float(chi2), 4),
+                "p_value": float(p_val),
+            }
+        )
+        plot_rows.append({"feature": col, "status": "Missing", "fail_rate": fail_miss, "n_trips": n_missing})
+        plot_rows.append({"feature": col, "status": "Present", "fail_rate": fail_pres, "n_trips": n_present})
+
+    is_informative = any(
+        abs(m["fail_diff"]) >= 0.01 and m["p_value"] < 0.01 for m in metrics.values()
+    )
+    interpretation = "informative" if is_informative else "random"
+
+    ablation: dict[str, Any] | None = None
+    if include_ablation:
+        _, legacy_map = _load_zone_reference(pack_path)
+        df = merged.copy()
+        df["pickup_zone"] = df["pickup_zone"].astype("string").str.strip().replace(legacy_map)
+        df["dropoff_zone"] = df["dropoff_zone"].astype("string").str.strip().replace(legacy_map)
+        df["ts"] = pd.to_datetime(df["request_ts"], format="mixed")
+        df = df.sort_values("ts").reset_index(drop=True)
+        df["hour"] = df["ts"].dt.hour
+        df["dow"] = df["ts"].dt.dayofweek
+
+        split = int(len(df) * 0.8)
+        train_df = df.iloc[:split].copy()
+        val_df = df.iloc[split:].copy()
+        y_train = train_df[TARGET_COLUMN].to_numpy(dtype=int)
+        y_val = val_df[TARGET_COLUMN].to_numpy(dtype=int)
+
+        num_cols = [
+            "distance_km",
+            "surge_multiplier",
+            "est_fare",
+            "eta_estimate_min",
+            "experience_months",
+            "rating_avg",
+            "hour",
+            "dow",
+        ]
+        cat_cols = [
+            "pickup_zone",
+            "dropoff_zone",
+            "weather",
+            "payment_method",
+            "service_level",
+            "vehicle_type",
+        ]
+        ablation = {
+            "split_sizes": {"train": len(train_df), "val": len(val_df)},
+            "without_indicators": _eval_missingness_strategy(
+                train_df, y_train, val_df, y_val, num_cols, cat_cols, preserve_missingness=False
+            ),
+            "with_indicators": _eval_missingness_strategy(
+                train_df, y_train, val_df, y_val, num_cols, cat_cols, preserve_missingness=True
+            ),
+        }
+
+    return {
+        "weather_missing_share": metrics["weather"]["missing_share"],
+        "weather_missing_fail_diff": metrics["weather"]["fail_diff"],
+        "rating_missing_share": metrics["rating_avg"]["missing_share"],
+        "rating_missing_fail_diff": metrics["rating_avg"]["fail_diff"],
+        "interpretation": interpretation,
+        "n_trips_before_join": n_trips_before,
+        "n_trips_after_join": n_trips_after,
+        "unmatched_drivers": unmatched_drivers,
+        "n_drivers_missing_rating": int(drivers["rating_avg"].isna().sum()),
+        "summary_table": pd.DataFrame(rows),
+        "plot_df": pd.DataFrame(plot_rows),
+        "ablation": ablation,
+    }
+
+
+def audit_mnar(pack_dir: str | Path) -> dict[str, Any]:
+    """Return schema-exact Task 2 MNAR / informative missingness findings."""
+    analysis = analyze_mnar(pack_dir, include_ablation=False)
+    return {
+        "weather_missing_share": analysis["weather_missing_share"],
+        "weather_missing_fail_diff": analysis["weather_missing_fail_diff"],
+        "rating_missing_share": analysis["rating_missing_share"],
+        "rating_missing_fail_diff": analysis["rating_missing_fail_diff"],
+        "interpretation": analysis["interpretation"],
+    }
+
+
 def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
     """Run Task 1 (join, shift, leakage, confounding) and Task 2 (mnar).
 
@@ -506,10 +692,10 @@ def run_audit_and_mnar(pack_dir: str | Path) -> dict[str, Any]:
         }
     """
     pack_path = Path(pack_dir)
-    # TODO(Person 1): add mnar (Task 2).
     return {
         "join": audit_zone_join(pack_path),
         "shift": audit_unit_shift(pack_path),
         "leakage": audit_leakage(pack_path),
         "confounding": audit_confounding(pack_path),
+        "mnar": audit_mnar(pack_path),
     }
