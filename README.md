@@ -21,7 +21,7 @@ pip install -r requirements-dev.txt
 Place your unzipped team pack (`CairoGo_pack_v06`) and `reviews/` (from `CairoGo_common/reviews/`) inside `data/` (already in `.gitignore`):
 
 ```text
-cairogo-team/
+CairoGo-Ml/
 └── data/
     ├── CairoGo_pack_v06/
     └── reviews/
@@ -35,11 +35,11 @@ Work on your feature branch and merge to `main` via Pull Request. Each person ow
 
 | Member | Branch | Owned Files | Tasks & Deliverables |
 |---|---|---|---|
-| **Person 1 — Data Audit** *(~2.0 marks)* | `feat/data-audit` | `src/audit.py` | Part 1 Task 1 (Join loss, Unit shift, Leakage, Confounding) + Task 2 (Missingness) -> `join`, `shift`, `leakage`, `confounding`, `mnar` in `results.json` |
-| **Person 2 — Predictive Modeling** *(~2.1 marks)* | `feat/predictive-modeling` | `src/modeling.py` | Part 1 Task 3 (Compare models) + Task 3b (`holdout_predictions.csv`, `self_reported_holdout_recall`) + Part 2 `calibration` & `uncertainty` |
-| **Person 3 — Segmentation & NLP** *(~1.75 marks)* | `feat/segmentation-nlp` | `src/segmentation.py`, `src/reviews_nlp.py` | Part 1 Task 4 (`segments.csv`, K-means) + Task 7 (NB vs SVM) + Part 2 `segments_analysis` & `error_by_group` |
-| **Person 4 — Local-k & Decision Policy** *(~2.25 marks)* | `feat/localk-policy` | `src/local_k.py`, `src/decision_baselines.py`, `build_history.py`, `policy.py`, `scripts/verify_contracts.py` | Part 1 Task 5 (Local-k) + Part 2 `policy.py`, `customer_history.csv`, `decisions.csv`, `public_holdout` baselines + reproducibility/robustness checks |
-| **Person 5 — Recent Data & Deployment** *(~2.25 marks)* | `feat/recent-deployment` | `src/features.py`, `predict.py`, `artifacts/`, `service/`, `dashboard/` | Part 1 Task 6 (Recent period shift & repair) + Task 8 (`predict.py`) + Part 3 (FastAPI, Docker, Streamlit Dashboard + `dashboard.png`) |
+| **Person 1 — Data Audit** | `feat/data-audit` | `src/audit.py` | Part 1 Task 1 (Join loss, Unit shift, Leakage, Confounding) + Task 2 (Missingness) -> `join`, `shift`, `leakage`, `confounding`, `mnar` in `results.json` |
+| **Person 2 — Predictive Modeling** | `feat/predictive-modeling` | `src/modeling.py` | Part 1 Task 3 (Compare models) + Task 3b (`holdout_predictions.csv`, `self_reported_holdout_recall`) + Part 2 `calibration` & `uncertainty` |
+| **Person 3 — Segmentation & NLP** | `feat/segmentation-nlp` | `src/segmentation.py`, `src/reviews_nlp.py` | Part 1 Task 4 (`segments.csv`, K-means) + Task 7 (NB vs SVM) + Part 2 `segments_analysis` & `error_by_group` |
+| **Person 4 — Local-k & Decision Policy** | `feat/localk-policy` | `src/local_k.py`, `src/decision_baselines.py`, `build_history.py`, `policy.py`, `scripts/verify_contracts.py` | Part 1 Task 5 (Local-k) + Part 2 `policy.py`, `customer_history.csv`, `decisions.csv`, `public_holdout` baselines + reproducibility/robustness checks |
+| **Person 5 — Recent Data & Deployment** | `feat/recent-deployment` | `src/features.py`, `predict.py`, `artifacts/`, `service/`, `dashboard/` | Part 1 Task 6 (Recent period shift & repair) + Task 8 (`predict.py`) + Part 3 (FastAPI, Docker, Streamlit Dashboard + `dashboard.png`) |
 
 *(Shared integration: update `team_submission/team.csv`, `team_submission/README.md`, and `team_submission/team_analysis.ipynb` before final packaging.)*
 
@@ -57,8 +57,8 @@ Work on your feature branch and merge to `main` via Pull Request. Each person ow
    ```
 4. Build Docker & test API (Person 5):
    ```bash
-   docker build -f team_submission/service/Dockerfile -t cairogo-team team_submission
-   docker run --rm -p 8000:8000 cairogo-team
+   docker build -f team_submission/service/Dockerfile -t cairogo-ml team_submission
+   docker run --rm -p 8000:8000 cairogo-ml
    python team_submission/service/test_request.py http://127.0.0.1:8000 data/CairoGo_pack_v06/holdout_inputs.csv
    ```
 5. Package & validate submission ZIP:
