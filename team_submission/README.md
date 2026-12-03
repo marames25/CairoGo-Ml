@@ -13,8 +13,8 @@
 
 *(Update with real student names/IDs — every member participates in Parts 1–2 ML tasks.)*
 
-- **Person 1 — Data Audit (`20230061`):** Part 1 Task 1 (join loss, unit shift, leakage, confounding) & Task 2 (missingness/MNAR) in `src/audit.py`.
+- **Person 1 — Data Audit (`20230061`):** Part 1 Task 1 (join loss, unit shift, leakage, confounding) & Task 2 (missingness/MNAR) in `src/audit.py`, plus shared `repair_requests` and `build_zones_lookup` in `src/features.py`.
 - **Person 2 — Predictive Modeling (`20230370`):** Part 1 Task 3 (model comparison), Task 3b (`holdout_predictions.csv`), and Part 2 validation calibration & uncertainty interval in `src/modeling.py`.
 - **Person 3 — Segmentation & NLP (`20231166`):** Part 1 Task 4 (`segments.csv`, K-means), Task 7 (Naive Bayes vs Linear SVM), and Part 2 segment-informed vs segment-free policy & zone-type miss analysis in `src/segmentation.py` and `src/reviews_nlp.py`.
 - **Person 4 — Local-k & Decision Policy (`20231213`):** Part 1 Task 5 (Local-k research in `src/local_k.py`), Part 2 (`build_history.py`, `policy.py`, `decisions.csv`, baseline comparisons in `src/decision_baselines.py`), and contract/robustness verification.
-- **Person 5 — Recent Data & Deployment (`20231156`):** Part 1 Task 6 (recent period shift diagnosis & repair in `src/features.py`), Task 8 (`predict.py`), and Part 3 (FastAPI `service/`, Docker, Streamlit `dashboard/`).
+- **Person 5 — Recent Data & Deployment (`20231156`):** Part 1 Task 6 (recent period shift evaluation using `repair_requests`), `build_features` in `src/features.py`, Task 8 (`predict.py`), and Part 3 (FastAPI `service/`, Docker, Streamlit `dashboard/`).

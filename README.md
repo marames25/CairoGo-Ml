@@ -35,11 +35,11 @@ Work on your feature branch and merge to `main` via Pull Request. Each person ow
 
 | Member | Branch | Owned Files | Tasks & Deliverables |
 |---|---|---|---|
-| **Person 1 — Data Audit** | `feat/data-audit` | `src/audit.py` | Part 1 Task 1 (Join loss, Unit shift, Leakage, Confounding) + Task 2 (Missingness) -> `join`, `shift`, `leakage`, `confounding`, `mnar` in `results.json` |
+| **Person 1 — Data Audit** | `feat/data-audit` | `src/audit.py`, `src/features.py` (`repair_requests`, `build_zones_lookup`) | Part 1 Task 1 (Join loss, Unit shift, Leakage, Confounding) + Task 2 (Missingness) -> `join`, `shift`, `leakage`, `confounding`, `mnar` in `results.json` + shared `repair_requests` |
 | **Person 2 — Predictive Modeling** | `feat/predictive-modeling` | `src/modeling.py` | Part 1 Task 3 (Compare models) + Task 3b (`holdout_predictions.csv`, `self_reported_holdout_recall`) + Part 2 `calibration` & `uncertainty` |
 | **Person 3 — Segmentation & NLP** | `feat/segmentation-nlp` | `src/segmentation.py`, `src/reviews_nlp.py` | Part 1 Task 4 (`segments.csv`, K-means) + Task 7 (NB vs SVM) + Part 2 `segments_analysis` & `error_by_group` |
 | **Person 4 — Local-k & Decision Policy** | `feat/localk-policy` | `src/local_k.py`, `src/decision_baselines.py`, `build_history.py`, `policy.py`, `scripts/verify_contracts.py` | Part 1 Task 5 (Local-k) + Part 2 `policy.py`, `customer_history.csv`, `decisions.csv`, `public_holdout` baselines + reproducibility/robustness checks |
-| **Person 5 — Recent Data & Deployment** | `feat/recent-deployment` | `src/features.py`, `predict.py`, `artifacts/`, `service/`, `dashboard/` | Part 1 Task 6 (Recent period shift & repair) + Task 8 (`predict.py`) + Part 3 (FastAPI, Docker, Streamlit Dashboard + `dashboard.png`) |
+| **Person 5 — Recent Data & Deployment** | `feat/recent-deployment` | `src/features.py` (`build_features`, `evaluate_recent_repair`), `predict.py`, `artifacts/`, `service/`, `dashboard/` | Part 1 Task 6 (Recent period shift & evaluation) + Task 8 (`predict.py`) + Part 3 (FastAPI, Docker, Streamlit Dashboard + `dashboard.png`) |
 
 *(Shared integration: update `team_submission/team.csv`, `team_submission/README.md`, and `team_submission/team_analysis.ipynb` before final packaging.)*
 
